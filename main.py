@@ -8,7 +8,6 @@ but a monolith is easier to evaluate and run as a standalone artifact.
 
 import hashlib
 import json
-import re
 import sqlite3
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -197,19 +196,22 @@ def _log(conn: sqlite3.Connection, event_id, customer_id, issue: str, severity: 
     )
 
 
-def clean_events(events: list[dict]) -> tuple[list[dict], list[dict]]:
+def clean_events(events: list[dict], clear_log: bool = False) -> tuple[list[dict], list[dict]]:
     """
     Apply 15 quality checks; return (clean, rejected).
 
     Trade-off: a single-pass approach means each event is evaluated in arrival order.
     Duplicate detection is therefore order-dependent (first-seen wins). In a distributed
     pipeline you'd use a bloom filter or a dedup key store; here a local set suffices.
+
+    clear_log=True is only set by the main pipeline on startup so eval calls never
+    wipe the live validation log.
     """
     conn = get_db()
-    # Clear tables so re-processing the same dataset on restart is idempotent.
-    conn.execute("DELETE FROM validation_log")
-    conn.execute("DELETE FROM rejected_events")
-    conn.commit()
+    if clear_log:
+        conn.execute("DELETE FROM validation_log")
+        conn.execute("DELETE FROM rejected_events")
+        conn.commit()
 
     clean: list[dict] = []
     rejected: list[dict] = []
@@ -661,7 +663,7 @@ _rejected_events: list[dict] = []
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     global _clean_events, _rejected_events
-    _clean_events, _rejected_events = clean_events(RAW_EVENTS)
+    _clean_events, _rejected_events = clean_events(RAW_EVENTS, clear_log=True)
     yield
 
 
